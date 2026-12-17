@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
+import { createClient } from "../../lib/supabase/client";
 import type {
   TimetableEntry,
   WorkItem,
@@ -643,10 +644,24 @@ export default function Dashboard() {
     setCancelRecommendation(null);
   }
 
-  function logout() {
-    localStorage.removeItem("tf_auth");
-    router.push("/");
+  
+async function logout() {
+  const supabase = createClient();
+
+  const { error } = await supabase.auth.signOut();
+
+  if (error) {
+    console.error("Logout failed:", error.message);
+    alert("Could not sign out. Please try again.");
+    return;
   }
+
+  localStorage.removeItem("tf_auth");
+
+  router.replace("/login");
+  router.refresh();
+}
+
 
   // --- Notifications ---
   useEffect(() => {
