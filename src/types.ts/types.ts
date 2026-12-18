@@ -69,3 +69,45 @@ export interface LegacyBucketTask {
   completed: boolean;
   assignedSlotId: string | null;
 }
+export interface CourseLesson {
+  id: string;
+   youtubeVideoId?: string;
+  title: string;
+  description: string;
+  position: number;
+  duration: number;
+  thumbnail: string;
+  videoUrl: string;
+  completed: boolean;
+  minutesWatched: number;
+ 
+}
+
+export interface Course {
+  id: string;
+  title: string;
+  playlistId: string;
+  playlistUrl: string;
+  lessons: CourseLesson[];
+  createdAt: string;
+}
+export interface CourseLesson {
+  id: string;
+  title: string;
+  description: string;
+  position: number;
+  duration: number;
+  thumbnail: string;
+  videoUrl: string;
+  completed: boolean;
+  minutesWatched: number;
+}
+
+export interface Course {
+  id: string;
+  title: string;
+  playlistId: string;
+  playlistUrl: string;
+  lessons: CourseLesson[];
+  createdAt: string;
+}

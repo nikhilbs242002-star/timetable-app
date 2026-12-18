@@ -3,6 +3,7 @@
 import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "../../lib/supabase/client";
+import { loadAccountProfile, saveAccountName } from "../../lib/supabase/profile";
 import type {
   TimetableEntry,
   WorkItem,
@@ -222,7 +223,7 @@ function IconSettings({ className = "w-4 h-4" }: { className?: string }) {
   return (
     <svg className={className} viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
       <circle cx="12" cy="12" r="3" />
-      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 1 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z" />
     </svg>
   );
 }
@@ -251,6 +252,7 @@ export default function Dashboard() {
 
   // --- State ---
   const [name, setName] = useState("");
+  const [accountLoading, setAccountLoading] = useState(true);
   const [showOnboarding, setShowOnboarding] = useState(false);
   const [onboardName, setOnboardName] = useState("");
   const [entries, setEntries] = useState<TimetableEntry[]>([]);
@@ -276,56 +278,65 @@ export default function Dashboard() {
   const [workDeadline, setWorkDeadline] = useState("");
   const [workSlot, setWorkSlot] = useState<string>("auto");
 
-  // --- Load from localStorage ---
+  // --- Load account data from Supabase ---
+      // --- Load account data from Supabase ---
   useEffect(() => {
-    if (typeof window === "undefined") return;
+    let isMounted = true;
 
-    const savedName = localStorage.getItem("tf_name");
-    if (savedName) {
-      setName(savedName);
-    } else {
-      setShowOnboarding(true);
-    }
-
-    // Load profile
-    const rawProfile = localStorage.getItem("prod_profile");
-    if (rawProfile) {
+    async function loadAccountData() {
       try {
-        const p = JSON.parse(rawProfile);
-        setProfile({
-          name: p.name || savedName || "",
-          dayStart: p.dayStart || "08:00",
-          dayEnd: p.dayEnd || "22:00",
-          personalBlocks: p.personalBlocks?.length ? p.personalBlocks : DEFAULT_PERSONAL_BLOCKS,
-        });
-      } catch {
-        setProfile((prev) => ({ ...prev, name: savedName || "" }));
+        const { user, profile: accountProfile, settings } =
+          await loadAccountProfile();
+
+        if (!isMounted) return;
+
+        const displayName =
+          accountProfile?.full_name ||
+          user.user_metadata?.full_name ||
+          user.email?.split("@")[0] ||
+          "";
+
+        const preferences =
+          settings?.preferences &&
+          typeof settings.preferences === "object"
+            ? settings.preferences
+            : {};
+
+        setName(displayName);
+        setOnboardName(displayName);
+
+        setProfile((previous) => ({
+          ...previous,
+          name: displayName,
+          dayStart: settings?.day_start || previous.dayStart,
+          dayEnd: settings?.day_end || previous.dayEnd,
+        }));
+
+        setEntries([]);
+        setWorkItems([]);
+
+        setShowOnboarding(
+          preferences.onboarding_completed !== true
+        );
+      } catch (error) {
+        console.error("Could not load account:", error);
+
+        if (isMounted) {
+          setShowOnboarding(true);
+        }
+      } finally {
+        if (isMounted) {
+          setAccountLoading(false);
+        }
       }
-    } else {
-      setProfile((prev) => ({ ...prev, name: savedName || "" }));
     }
 
-    // Migrate and load entries + work items
-    const { entries: migratedEntries, workItems: migratedWork } = migrateLegacyData();
-    setEntries(migratedEntries);
-    setWorkItems(migratedWork);
+    loadAccountData();
+
+    return () => {
+      isMounted = false;
+    };
   }, []);
-
-  // --- Persist to localStorage (ALWAYS, including empty arrays) ---
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    localStorage.setItem("tf_entries", JSON.stringify(entries));
-  }, [entries]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    localStorage.setItem("tf_tasks", JSON.stringify(workItems));
-  }, [workItems]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    localStorage.setItem("prod_profile", JSON.stringify(profile));
-  }, [profile]);
 
   // --- Helpers ---
   const activeEntries = useMemo(
@@ -507,52 +518,314 @@ export default function Dashboard() {
     return best;
   }
 
+  
+  
   // --- Actions ---
-  function completeOnboarding(e: React.FormEvent) {
-    e.preventDefault();
-    if (!onboardName.trim()) return;
-    const n = onboardName.trim();
-    localStorage.setItem("tf_name", n);
-    setName(n);
-    setProfile((p) => ({ ...p, name: n }));
-    setShowOnboarding(false);
-  }
 
+  // Upload and extract timetable using the Gemini API
   async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+
     setUploading(true);
+
     try {
-      const fd = new FormData();
-      fd.append("image", file);
-      const res = await fetch("/api/extract", { method: "POST", body: fd });
-      const data = await res.json();
-      if (data.error) throw new Error(data.error);
-      const newEntries: TimetableEntry[] = (data.timetable || []).map((e: any) => ({
-        id: generateId(),
-        day: e.day,
-        start: e.start,
-        end: e.end,
-        subject: e.subject,
-        room: e.room ?? null,
-        teacher: e.teacher ?? null,
-        isCancelled: false,
-      }));
-      setEntries(newEntries);
-    } catch (err: any) {
-      alert(err.message);
+      const formData = new FormData();
+      formData.append("image", file);
+
+      const response = await fetch("/api/extract", {
+        method: "POST",
+        body: formData,
+      });
+
+      const result = await response.json();
+
+      if (!response.ok) {
+        throw new Error(result.error || "Could not extract timetable.");
+      }
+
+      if (!Array.isArray(result.timetable)) {
+        throw new Error("The API returned an invalid timetable.");
+      }
+
+      const validDays = new Set(DAYS);
+
+      const extractedEntries: TimetableEntry[] = result.timetable
+        .filter(
+          (item: {
+            day?: string;
+            start?: string;
+            end?: string;
+            subject?: string;
+          }) =>
+            item &&
+            validDays.has(item.day || "") &&
+            /^\d{2}:\d{2}$/.test(item.start || "") &&
+            /^\d{2}:\d{2}$/.test(item.end || "") &&
+            typeof item.subject === "string" &&
+            item.subject.trim().length > 0
+        )
+        .map(
+          (item: {
+            day: string;
+            start: string;
+            end: string;
+            subject: string;
+            room?: string | null;
+            teacher?: string | null;
+          }) => ({
+            id: generateId(),
+            day: item.day,
+            start: item.start,
+            end: item.end,
+            subject: item.subject.trim(),
+            room: item.room ?? null,
+            teacher: item.teacher ?? null,
+            isCancelled: false,
+          })
+        );
+
+      if (extractedEntries.length === 0) {
+        throw new Error("No valid timetable entries were detected.");
+      }
+
+      setEntries((previous) => [
+        ...previous,
+        ...extractedEntries,
+      ]);
+
+      alert(
+        `Successfully extracted ${extractedEntries.length} timetable entries!`
+      );
+    } catch (error) {
+      console.error("Timetable upload failed:", error);
+
+      alert(
+        error instanceof Error
+          ? error.message
+          : "Something went wrong while uploading."
+      );
+    } finally {
+      setUploading(false);
+
+      if (fileRef.current) {
+        fileRef.current.value = "";
+      }
     }
-    setUploading(false);
+  }
+  const completeOnboarding = async () => {
+  const trimmedName = onboardName.trim();
+
+  if (!trimmedName) {
+    alert("Please enter your name.");
+    return;
   }
 
-  function addWork(e: React.FormEvent) {
+  try {
+    const supabase = createClient();
+
+    const { error: profileError } = await saveAccountName(trimmedName);
+
+    if (profileError) {
+      throw profileError;
+    }
+
+    const { data: authData } = await supabase.auth.getUser();
+
+    if (!authData.user) {
+      throw new Error("User not authenticated.");
+    }
+
+    const { data: settings, error: fetchError } = await supabase
+      .from("user_settings")
+      .select("preferences")
+      .eq("user_id", authData.user.id)
+      .single();
+
+    if (fetchError) {
+      throw fetchError;
+    }
+
+    const { error: updateError } = await supabase
+      .from("user_settings")
+      .update({
+        preferences: {
+          ...(settings?.preferences ?? {}),
+          onboarding_completed: true,
+        },
+      })
+      .eq("user_id", authData.user.id);
+
+    if (updateError) {
+      throw updateError;
+    }
+
+    setName(trimmedName);
+    setShowOnboarding(false);
+  } catch (error) {
+    console.error("Onboarding error:", error);
+    alert("Could not save your details. Please try again.");
+  }
+};
+
+  // Sign out the current user
+  async function logout() {
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.auth.signOut();
+
+      if (error) throw error;
+
+      router.push("/login");
+      router.refresh();
+    } catch (error) {
+      console.error("Sign out failed:", error);
+      alert("Could not sign out. Please try again.");
+    }
+  }
+
+  // Mark a class as cancelled and open its free slot
+  function markClassCancelled(id: string) {
+    const entry = entries.find((item) => item.id === id);
+
+    if (!entry || entry.isCancelled) return;
+
+    const start = toMin(entry.start);
+    const end = toMin(entry.end);
+
+    const slot: FreeSlot = {
+      id: `${entry.day}-${start}-cancelled`,
+      day: entry.day,
+      start: entry.start,
+      end: entry.end,
+      duration: end - start,
+      source: "cancelled",
+      originalEventId: entry.id,
+    };
+
+    const updatedEntry = {
+      ...entry,
+      isCancelled: true,
+      cancelledAt: new Date().toISOString(),
+    };
+
+    setEntries((previous) =>
+      previous.map((item) =>
+        item.id === id ? updatedEntry : item
+      )
+    );
+
+    setCancelledSlot(slot);
+    setCancelRecommendation(recommendWorkForSlot(slot));
+  }
+
+  // Restore a previously cancelled class
+  function restoreClass(id: string) {
+    setEntries((previous) =>
+      previous.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              isCancelled: false,
+              cancelledAt: undefined,
+            }
+          : item
+      )
+    );
+
+    if (cancelledSlot?.originalEventId === id) {
+      setCancelledSlot(null);
+      setCancelRecommendation(null);
+    }
+  }
+
+  // Accept the suggested work for a cancelled class slot
+  function acceptRecommendation() {
+    if (!cancelledSlot || !cancelRecommendation) return;
+
+    const slot = cancelledSlot;
+    const work = cancelRecommendation;
+
+    const { used } = getPackedSlot(slot);
+    const scheduledStart = toTime(toMin(slot.start) + used);
+    const scheduledEnd = toTime(
+      toMin(scheduledStart) + remainingMinutes(work)
+    );
+
+    setWorkItems((previous) =>
+      previous.map((item) =>
+        item.id === work.id
+          ? {
+              ...item,
+              assignedSlotId: slot.id,
+              scheduledStart,
+              scheduledEnd,
+            }
+          : item
+      )
+    );
+
+    setCancelledSlot(null);
+    setCancelRecommendation(null);
+  }
+
+  // Suggest a different work item for the cancelled slot
+  function chooseAnotherForCancelled(slot: FreeSlot) {
+    const candidates = workItems
+      .filter(
+        (item) =>
+          item.id !== cancelRecommendation?.id &&
+          item.status !== "completed" &&
+          item.status !== "archived" &&
+          item.assignedSlotId !== slot.id &&
+          remainingMinutes(item) <= slot.duration
+      )
+      .sort(
+        (a, b) =>
+          scheduleScore(b, slot.duration) -
+          scheduleScore(a, slot.duration)
+      );
+
+    setCancelRecommendation(candidates[0] ?? null);
+  }
+
+  // Dismiss the cancelled-class recommendation
+  function dismissRecommendation() {
+    setCancelledSlot(null);
+    setCancelRecommendation(null);
+  }
+
+  // Toggle a work item's completion status
+  function toggleWorkStatus(id: string) {
+    setWorkItems((previous) =>
+      previous.map((item) => {
+        if (item.id !== id) return item;
+
+        return {
+          ...item,
+          status:
+            item.status === "completed"
+              ? "pending"
+              : "completed",
+        };
+      })
+    );
+  }
+
+  // Add a new work item and optionally schedule it
+  function addWork(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (!workTitle.trim()) return;
+
+    const title = workTitle.trim();
+    const duration = Math.max(5, Math.min(480, workMins));
+
+    if (!title) return;
+
     const newWork: WorkItem = {
       id: generateId(),
-      title: workTitle.trim(),
+      title,
       type: workType,
-      estimatedMinutes: workMins,
+      estimatedMinutes: duration,
       minutesSpent: 0,
       deadline: workDeadline || null,
       priority: workPriority,
@@ -563,15 +836,61 @@ export default function Dashboard() {
       createdAt: new Date().toISOString(),
     };
 
-    let slotId: string | null = null;
+    let assignedWork = newWork;
+
     if (workSlot !== "auto") {
-      slotId = workSlot;
+      const selectedSlot = freeSlots.find(
+        (slot) => slot.id === workSlot
+      );
+
+      if (selectedSlot) {
+        const { used, remaining } = getPackedSlot(selectedSlot);
+
+        if (remaining >= duration) {
+          const scheduledStart = toTime(
+            toMin(selectedSlot.start) + used
+          );
+
+          const scheduledEnd = toTime(
+            toMin(scheduledStart) + duration
+          );
+
+          assignedWork = {
+            ...newWork,
+            assignedSlotId: selectedSlot.id,
+            scheduledStart,
+            scheduledEnd,
+          };
+        } else {
+          alert("There isn't enough free time in that slot.");
+          return;
+        }
+      }
     } else {
-      const best = bestSlotForWork(newWork, freeSlots);
-      if (best) slotId = best.id;
+      const bestSlot = bestSlotForWork(newWork, freeSlots);
+
+      if (bestSlot) {
+        const { used } = getPackedSlot(bestSlot);
+
+        const scheduledStart = toTime(
+          toMin(bestSlot.start) + used
+        );
+
+        const scheduledEnd = toTime(
+          toMin(scheduledStart) + duration
+        );
+
+        assignedWork = {
+          ...newWork,
+          assignedSlotId: bestSlot.id,
+          scheduledStart,
+          scheduledEnd,
+        };
+      }
     }
 
-    setWorkItems((prev) => [...prev, { ...newWork, assignedSlotId: slotId }]);
+    setWorkItems((previous) => [...previous, assignedWork]);
+
     setWorkTitle("");
     setWorkType("ongoing");
     setWorkMins(30);
@@ -580,87 +899,21 @@ export default function Dashboard() {
     setWorkSlot("auto");
   }
 
+  // Remove a work item from its assigned slot
   function unassignWork(id: string) {
-    setWorkItems((prev) =>
-      prev.map((w) => (w.id === id ? { ...w, assignedSlotId: null, scheduledStart: null, scheduledEnd: null } : w))
-    );
-  }
-
-  function toggleWorkStatus(id: string) {
-    setWorkItems((prev) =>
-      prev.map((w) => {
-        if (w.id !== id) return w;
-        const nextStatus = w.status === "completed" ? "pending" : "completed";
-        return { ...w, status: nextStatus, minutesSpent: nextStatus === "completed" ? w.estimatedMinutes : w.minutesSpent };
-      })
-    );
-  }
-
-  function markClassCancelled(entryId: string) {
-    setEntries((prev) =>
-      prev.map((e) => (e.id === entryId ? { ...e, isCancelled: true, cancelledAt: new Date().toISOString() } : e))
-    );
-    const entry = entries.find((e) => e.id === entryId);
-    if (!entry) return;
-    const slot: FreeSlot = {
-      id: `${entry.day}-${toMin(entry.start)}-cancelled`,
-      day: entry.day,
-      start: entry.start,
-      end: entry.end,
-      duration: toMin(entry.end) - toMin(entry.start),
-      source: "cancelled",
-      originalEventId: entryId,
-    };
-    setCancelledSlot(slot);
-    const rec = recommendWorkForSlot(slot);
-    setCancelRecommendation(rec);
-  }
-
-  function restoreClass(entryId: string) {
-    setEntries((prev) => prev.map((e) => (e.id === entryId ? { ...e, isCancelled: false } : e)));
-    setCancelledSlot(null);
-    setCancelRecommendation(null);
-  }
-
-  function acceptRecommendation() {
-    if (!cancelledSlot || !cancelRecommendation) return;
-    setWorkItems((prev) =>
-      prev.map((w) =>
-        w.id === cancelRecommendation.id ? { ...w, assignedSlotId: cancelledSlot.id } : w
+    setWorkItems((previous) =>
+      previous.map((item) =>
+        item.id === id
+          ? {
+              ...item,
+              assignedSlotId: null,
+              scheduledStart: null,
+              scheduledEnd: null,
+            }
+          : item
       )
     );
-    setCancelledSlot(null);
-    setCancelRecommendation(null);
   }
-
-  function chooseAnotherForCancelled(slot: FreeSlot) {
-    setCancelledSlot(slot);
-    const rec = recommendWorkForSlot(slot);
-    setCancelRecommendation(rec);
-  }
-
-  function dismissRecommendation() {
-    setCancelledSlot(null);
-    setCancelRecommendation(null);
-  }
-
-  
-async function logout() {
-  const supabase = createClient();
-
-  const { error } = await supabase.auth.signOut();
-
-  if (error) {
-    console.error("Logout failed:", error.message);
-    alert("Could not sign out. Please try again.");
-    return;
-  }
-
-  localStorage.removeItem("tf_auth");
-
-  router.replace("/login");
-  router.refresh();
-}
 
 
   // --- Notifications ---
@@ -679,11 +932,11 @@ async function logout() {
         const diff = s - mins;
         const key = `${e.id}`;
         if (diff === 15 && !notified.current.has(key + "15")) {
-          new Notification("Class in 15 min", { body: `${e.subject} \u00b7 ${e.room || ""}` });
+          new Notification("Class in 15 min", { body: `${e.subject} · ${e.room || ""}` });
           notified.current.add(key + "15");
         }
         if (diff === 5 && !notified.current.has(key + "5")) {
-          new Notification("Class in 5 min", { body: `${e.subject} \u00b7 ${e.room || ""}` });
+          new Notification("Class in 5 min", { body: `${e.subject} · ${e.room || ""}` });
           notified.current.add(key + "5");
         }
       }
@@ -705,6 +958,15 @@ async function logout() {
   const completedWorkCount = workItems.filter((w) => w.status === "completed").length;
 
   const todayName = new Date().toLocaleDateString("en-IN", { weekday: "long", day: "numeric", month: "long" });
+
+  // --- ACCOUNT LOADING ---
+  if (accountLoading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center study-bg">
+        <p className="text-sm text-stone-500">Loading your Productivo workspace...</p>
+      </div>
+    );
+  }
 
   // --- ONBOARDING ---
   if (showOnboarding) {
@@ -773,7 +1035,7 @@ async function logout() {
               className="inline-flex items-center gap-2 bg-stone-900 text-white text-sm font-medium rounded-xl px-5 py-2.5 hover:bg-stone-800 active:scale-[0.98] disabled:opacity-50 transition-all shadow-sm"
             >
               <IconUpload className="w-4 h-4" />
-              {uploading ? "Reading\u2026" : "Upload timetable"}
+              {uploading ? "Reading…" : "Upload timetable"}
             </button>
             <button
               onClick={() => setShowPreferences((v) => !v)}
@@ -844,7 +1106,7 @@ async function logout() {
                   }
                   className="border border-stone-200 rounded-lg px-2 py-1 text-xs"
                 />
-                <span className="text-stone-400">&rarr;</span>
+                <span className="text-stone-400">→</span>
                 <input
                   type="time"
                   value={block.end}
@@ -933,7 +1195,7 @@ async function logout() {
             <IconSparkles className="w-4 h-4 text-emerald-600" />
             <h2 className="text-sm font-semibold text-emerald-800 tracking-tight uppercase">Free slot opened</h2>
             <span className="text-xs text-emerald-600 ml-auto">
-              {cancelledSlot.day} {cancelledSlot.start}&ndash;{cancelledSlot.end} ({formatDuration(cancelledSlot.duration)})
+              {cancelledSlot.day} {cancelledSlot.start}–{cancelledSlot.end} ({formatDuration(cancelledSlot.duration)})
             </span>
           </div>
           {cancelRecommendation ? (
@@ -1007,7 +1269,7 @@ async function logout() {
                               {e.subject}
                             </p>
                             <span className="text-[11px] font-medium text-stone-400 bg-white border border-stone-100 rounded-md px-1.5 py-0.5 shrink-0">
-                              {e.start}&ndash;{e.end}
+                              {e.start}–{e.end}
                             </span>
                           </div>
                           <div className="flex items-center gap-3 mt-1.5 text-xs text-stone-400">
@@ -1071,7 +1333,7 @@ async function logout() {
                       >
                         <div className="flex items-center justify-between mb-2">
                           <span className="text-sm font-semibold text-stone-700">
-                            {slot.start} &ndash; {slot.end}
+                            {slot.start} – {slot.end}
                           </span>
                           <span className="text-[11px] font-medium text-stone-400 bg-white border border-stone-100 rounded-md px-1.5 py-0.5">
                             {formatDuration(slot.duration)}
@@ -1096,7 +1358,7 @@ async function logout() {
                                 <span className="truncate text-stone-700 font-medium">{p.work.title}</span>
                               </div>
                               <span className="text-[11px] text-stone-400 shrink-0 ml-2">
-                                {p.start}&ndash;{p.end}
+                                {p.start}–{p.end}
                               </span>
                             </div>
                           ))}
