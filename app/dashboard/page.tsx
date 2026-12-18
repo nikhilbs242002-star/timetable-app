@@ -4,6 +4,10 @@ import { useState, useEffect, useRef, useMemo, useCallback } from "react";
 import { useRouter } from "next/navigation";
 import { createClient } from "../../lib/supabase/client";
 import { loadAccountProfile, saveAccountName } from "../../lib/supabase/profile";
+import {
+  loadTimetableEntries,
+  saveTimetableEntries,
+} from "../../lib/supabase/data";
 import type {
   TimetableEntry,
   WorkItem,
@@ -278,65 +282,64 @@ export default function Dashboard() {
   const [workDeadline, setWorkDeadline] = useState("");
   const [workSlot, setWorkSlot] = useState<string>("auto");
 
-  // --- Load account data from Supabase ---
-      // --- Load account data from Supabase ---
-  useEffect(() => {
-    let isMounted = true;
+  
+   // --- Load account data from Supabase ---
+useEffect(() => {
+  let isActive = true;
 
-    async function loadAccountData() {
-      try {
-        const { user, profile: accountProfile, settings } =
-          await loadAccountProfile();
+  async function loadAccount() {
+    try {
+      const [
+        { profile: accountProfile, settings },
+        savedEntries,
+      ] = await Promise.all([
+        loadAccountProfile(),
+        loadTimetableEntries(),
+      ]);
 
-        if (!isMounted) return;
+      if (!isActive) return;
 
-        const displayName =
-          accountProfile?.full_name ||
-          user.user_metadata?.full_name ||
-          user.email?.split("@")[0] ||
-          "";
+      const accountName = accountProfile?.full_name?.trim() || "";
 
-        const preferences =
-          settings?.preferences &&
-          typeof settings.preferences === "object"
-            ? settings.preferences
-            : {};
+      setName(accountName);
+      setOnboardName(accountName);
+      setShowOnboarding(!accountName);
 
-        setName(displayName);
-        setOnboardName(displayName);
+      setProfile((previous) => ({
+        ...previous,
+        name: accountName,
+        dayStart: settings?.day_start?.slice(0, 5) || "07:00",
+        dayEnd: settings?.day_end?.slice(0, 5) || "23:00",
+      }));
 
-        setProfile((previous) => ({
-          ...previous,
-          name: displayName,
-          dayStart: settings?.day_start || previous.dayStart,
-          dayEnd: settings?.day_end || previous.dayEnd,
-        }));
+      // Restore the timetable saved in Supabase.
+      setEntries(savedEntries);
 
-        setEntries([]);
-        setWorkItems([]);
+      // Task persistence will be handled separately.
+      setWorkItems([]);
+    } catch (error) {
+      console.error("Could not load account:", error);
 
-        setShowOnboarding(
-          preferences.onboarding_completed !== true
+      if (isActive) {
+        alert(
+          error instanceof Error
+            ? error.message
+            : "Could not load your account. Please refresh and try again."
         );
-      } catch (error) {
-        console.error("Could not load account:", error);
-
-        if (isMounted) {
-          setShowOnboarding(true);
-        }
-      } finally {
-        if (isMounted) {
-          setAccountLoading(false);
-        }
+      }
+    } finally {
+      if (isActive) {
+        setAccountLoading(false);
       }
     }
+  }
 
-    loadAccountData();
+  void loadAccount();
 
-    return () => {
-      isMounted = false;
-    };
-  }, []);
+  return () => {
+    isActive = false;
+  };
+}, []);
 
   // --- Helpers ---
   const activeEntries = useMemo(
@@ -347,55 +350,60 @@ export default function Dashboard() {
   const dayStartMin = useMemo(() => toMin(profile.dayStart), [profile.dayStart]);
   const dayEndMin = useMemo(() => toMin(profile.dayEnd), [profile.dayEnd]);
 
+  
   const getFreeSlots = useCallback((): FreeSlot[] => {
     const slots: FreeSlot[] = [];
 
     for (const day of DAYS) {
-      const dayEntries = activeEntries
+      const dayEntries = entries
         .filter((e) => e.day === day)
         .sort((a, b) => a.start.localeCompare(b.start));
 
       const dayBlocks = profile.personalBlocks
-        .filter((b) => b.days.includes(day) && b.isProtected)
-        .sort((a, b) => a.start.localeCompare(b.start));
+        .filter((b) => b.days.includes(day) && b.isProtected);
 
-      // Build merged occupied intervals: academic + protected personal
-      const occupied: { start: number; end: number; source: "academic" | "personal"; entryId?: string }[] = [];
+      const occupied: { start: number; end: number }[] = [];
 
       for (const e of dayEntries) {
-        occupied.push({ start: toMin(e.start), end: toMin(e.end), source: "academic", entryId: e.id });
+        occupied.push({
+          start: toMin(e.start),
+          end: toMin(e.end),
+        });
       }
+
       for (const b of dayBlocks) {
         const bs = toMin(b.start);
         const be = toMin(b.end);
+
         if (bs < be) {
-          occupied.push({ start: bs, end: be, source: "personal" });
+          occupied.push({ start: bs, end: be });
         } else {
-          // Wraps midnight, split into two
-          occupied.push({ start: bs, end: 24 * 60, source: "personal" });
-          occupied.push({ start: 0, end: be, source: "personal" });
+          occupied.push({ start: bs, end: 1440 });
+          occupied.push({ start: 0, end: be });
         }
       }
 
       occupied.sort((a, b) => a.start - b.start);
 
-      // Merge overlapping occupied intervals
       const merged: { start: number; end: number }[] = [];
-      for (const o of occupied) {
+
+      for (const interval of occupied) {
         const last = merged[merged.length - 1];
-        if (last && o.start <= last.end) {
-          if (o.end > last.end) last.end = o.end;
+
+        if (last && interval.start <= last.end) {
+          last.end = Math.max(last.end, interval.end);
         } else {
-          merged.push({ start: o.start, end: o.end });
+          merged.push({ ...interval });
         }
       }
 
-      // Find gaps within productive day bounds
       let cursor = dayStartMin;
-      for (const m of merged) {
-        if (m.start > cursor) {
+
+      for (const interval of merged) {
+        if (interval.start > cursor) {
           const gapStart = Math.max(cursor, dayStartMin);
-          const gapEnd = Math.min(m.start, dayEndMin);
+          const gapEnd = Math.min(interval.start, dayEndMin);
+
           if (gapEnd > gapStart) {
             slots.push({
               id: `${day}-${gapStart}`,
@@ -407,8 +415,10 @@ export default function Dashboard() {
             });
           }
         }
-        cursor = Math.max(cursor, m.end);
+
+        cursor = Math.max(cursor, interval.end);
       }
+
       if (cursor < dayEndMin) {
         slots.push({
           id: `${day}-${cursor}`,
@@ -419,25 +429,38 @@ export default function Dashboard() {
           source: "gap",
         });
       }
+
+      // Add cancelled classes separately.
+      // Their intervals are already excluded from ordinary gaps.
+      for (const e of dayEntries.filter((item) => item.isCancelled)) {
+        const start = toMin(e.start);
+        const end = toMin(e.end);
+
+        slots.push({
+          id: `${e.day}-${start}-cancelled`,
+          day: e.day,
+          start: e.start,
+          end: e.end,
+          duration: end - start,
+          source: "cancelled",
+          originalEventId: e.id,
+        });
+      }
     }
 
-    // Also add cancelled-class slots as productive free time
-    for (const e of entries.filter((e) => e.isCancelled)) {
-      const s = toMin(e.start);
-      const en = toMin(e.end);
-      slots.push({
-        id: `${e.day}-${s}-cancelled`,
-        day: e.day,
-        start: e.start,
-        end: e.end,
-        duration: en - s,
-        source: "cancelled",
-        originalEventId: e.id,
-      });
-    }
+    return slots.sort((a, b) => {
+      const dayA = DAYS.indexOf(a.day);
+      const dayB = DAYS.indexOf(b.day);
 
-    return slots.sort((a, b) => a.day.localeCompare(b.day) || a.start.localeCompare(b.start));
-  }, [activeEntries, profile.personalBlocks, profile.dayStart, profile.dayEnd, entries, dayStartMin, dayEndMin]);
+      return dayA - dayB || a.start.localeCompare(b.start);
+    });
+  }, [
+    entries,
+    profile.personalBlocks,
+    dayStartMin,
+    dayEndMin,
+  ]);
+
 
   const freeSlots = getFreeSlots();
 
@@ -484,38 +507,63 @@ export default function Dashboard() {
     return { packed, used: totalUsed, remaining: slot.duration - totalUsed };
   }
 
-  function bestSlotForWork(work: WorkItem, slots: FreeSlot[]): FreeSlot | null {
+  
+  function bestSlotForWork(
+    work: WorkItem,
+    slots: FreeSlot[]
+  ): FreeSlot | null {
     const rem = remainingMinutes(work);
-    let best: FreeSlot | null = null;
-    let bestScore = -Infinity;
-    for (const slot of slots) {
+
+    const todayIndex = new Date().getDay();
+    const mondayBasedToday = (todayIndex + 6) % 7;
+
+    const currentDay = DAYS[mondayBasedToday];
+
+    const orderedSlots = [...slots].sort((a, b) => {
+      const dayA = (DAYS.indexOf(a.day) - mondayBasedToday + 7) % 7;
+      const dayB = (DAYS.indexOf(b.day) - mondayBasedToday + 7) % 7;
+
+      // First, prioritise the nearest upcoming day.
+      if (dayA !== dayB) return dayA - dayB;
+
+      // Within the same day, prefer cancelled class slots.
+      if (a.source !== b.source) {
+        return a.source === "cancelled" ? -1 : 1;
+      }
+
+      // Prefer earlier slots.
+      return a.start.localeCompare(b.start);
+    });
+
+    for (const slot of orderedSlots) {
       const { remaining } = getPackedSlot(slot);
-      if (remaining < rem) continue;
-      const score = scheduleScore(work, slot.duration) + (slot.duration - rem); // prefer tighter fit
-      if (score > bestScore) {
-        bestScore = score;
-        best = slot;
+
+      if (remaining >= rem) {
+        return slot;
       }
     }
-    return best;
+
+    return null;
   }
 
+
+  
   function recommendWorkForSlot(slot: FreeSlot): WorkItem | null {
-    const pending = workItems.filter(
-      (w) => w.status !== "completed" && w.status !== "archived" && w.assignedSlotId !== slot.id
-    );
-    let best: WorkItem | null = null;
-    let bestScore = -Infinity;
-    for (const w of pending) {
-      const rem = remainingMinutes(w);
-      if (rem > slot.duration) continue;
-      const score = scheduleScore(w, slot.duration);
-      if (score > bestScore) {
-        bestScore = score;
-        best = w;
-      }
-    }
-    return best;
+    const pending = workItems
+      .filter(
+        (w) =>
+          w.status !== "completed" &&
+          w.status !== "archived" &&
+          w.assignedSlotId !== slot.id
+      )
+      .filter((w) => remainingMinutes(w) <= slot.duration)
+      .sort(
+        (a, b) =>
+          scheduleScore(b, slot.duration) -
+          scheduleScore(a, slot.duration)
+      );
+
+    return pending[0] ?? null;
   }
 
   
@@ -523,96 +571,53 @@ export default function Dashboard() {
   // --- Actions ---
 
   // Upload and extract timetable using the Gemini API
-  async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
-    const file = e.target.files?.[0];
-    if (!file) return;
+async function handleUpload(e: React.ChangeEvent<HTMLInputElement>) {
+  const file = e.target.files?.[0];
+  if (!file) return;
 
-    setUploading(true);
+  setUploading(true);
 
-    try {
-      const formData = new FormData();
-      formData.append("image", file);
+  try {
+    const fd = new FormData();
+    fd.append("image", file);
 
-      const response = await fetch("/api/extract", {
-        method: "POST",
-        body: formData,
-      });
+    const res = await fetch("/api/extract", {
+      method: "POST",
+      body: fd,
+    });
 
-      const result = await response.json();
+    const data = await res.json();
 
-      if (!response.ok) {
-        throw new Error(result.error || "Could not extract timetable.");
-      }
-
-      if (!Array.isArray(result.timetable)) {
-        throw new Error("The API returned an invalid timetable.");
-      }
-
-      const validDays = new Set(DAYS);
-
-      const extractedEntries: TimetableEntry[] = result.timetable
-        .filter(
-          (item: {
-            day?: string;
-            start?: string;
-            end?: string;
-            subject?: string;
-          }) =>
-            item &&
-            validDays.has(item.day || "") &&
-            /^\d{2}:\d{2}$/.test(item.start || "") &&
-            /^\d{2}:\d{2}$/.test(item.end || "") &&
-            typeof item.subject === "string" &&
-            item.subject.trim().length > 0
-        )
-        .map(
-          (item: {
-            day: string;
-            start: string;
-            end: string;
-            subject: string;
-            room?: string | null;
-            teacher?: string | null;
-          }) => ({
-            id: generateId(),
-            day: item.day,
-            start: item.start,
-            end: item.end,
-            subject: item.subject.trim(),
-            room: item.room ?? null,
-            teacher: item.teacher ?? null,
-            isCancelled: false,
-          })
-        );
-
-      if (extractedEntries.length === 0) {
-        throw new Error("No valid timetable entries were detected.");
-      }
-
-      setEntries((previous) => [
-        ...previous,
-        ...extractedEntries,
-      ]);
-
-      alert(
-        `Successfully extracted ${extractedEntries.length} timetable entries!`
-      );
-    } catch (error) {
-      console.error("Timetable upload failed:", error);
-
-      alert(
-        error instanceof Error
-          ? error.message
-          : "Something went wrong while uploading."
-      );
-    } finally {
-      setUploading(false);
-
-      if (fileRef.current) {
-        fileRef.current.value = "";
-      }
+    if (!res.ok || data.error) {
+      throw new Error(data.error || "Could not extract timetable.");
     }
+
+    const newEntries: TimetableEntry[] = (data.timetable || []).map(
+      (e: any) => ({
+        id: generateId(),
+        day: e.day,
+        start: e.start,
+        end: e.end,
+        subject: e.subject,
+        room: e.room ?? null,
+        teacher: e.teacher ?? null,
+        isCancelled: false,
+      }),
+    );
+
+    // Save the new timetable to Supabase first.
+    await saveTimetableEntries(newEntries);
+
+    // Update the dashboard after saving succeeds.
+    setEntries(newEntries);
+  } catch (err: any) {
+    console.error("Timetable upload failed:", err);
+    alert(err.message || "Could not upload timetable.");
+  } finally {
+    setUploading(false);
+    e.target.value = "";
   }
+}
   const completeOnboarding = async () => {
   const trimmedName = onboardName.trim();
 
