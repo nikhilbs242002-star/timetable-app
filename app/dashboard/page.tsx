@@ -508,43 +508,58 @@ useEffect(() => {
   }
 
   
-  function bestSlotForWork(
-    work: WorkItem,
-    slots: FreeSlot[]
-  ): FreeSlot | null {
-    const rem = remainingMinutes(work);
+function bestSlotForWork(
+  work: WorkItem,
+  slots: FreeSlot[]
+): FreeSlot | null {
+  const rem = remainingMinutes(work);
 
-    const todayIndex = new Date().getDay();
-    const mondayBasedToday = (todayIndex + 6) % 7;
+  const now = new Date();
+  const todayIndex = now.getDay();
+  const mondayBasedToday = (todayIndex + 6) % 7;
 
-    const currentDay = DAYS[mondayBasedToday];
+  const currentDay = DAYS[mondayBasedToday];
+  const currentMinutes = now.getHours() * 60 + now.getMinutes();
 
-    const orderedSlots = [...slots].sort((a, b) => {
-      const dayA = (DAYS.indexOf(a.day) - mondayBasedToday + 7) % 7;
-      const dayB = (DAYS.indexOf(b.day) - mondayBasedToday + 7) % 7;
-
-      // First, prioritise the nearest upcoming day.
-      if (dayA !== dayB) return dayA - dayB;
-
-      // Within the same day, prefer cancelled class slots.
-      if (a.source !== b.source) {
-        return a.source === "cancelled" ? -1 : 1;
-      }
-
-      // Prefer earlier slots.
-      return a.start.localeCompare(b.start);
-    });
-
-    for (const slot of orderedSlots) {
-      const { remaining } = getPackedSlot(slot);
-
-      if (remaining >= rem) {
-        return slot;
-      }
+  // Exclude today's slots that have already started.
+  const futureSlots = slots.filter((slot) => {
+    if (slot.day !== currentDay) {
+      return true;
     }
 
-    return null;
+    return toMin(slot.start) >= currentMinutes;
+  });
+
+  const orderedSlots = [...futureSlots].sort((a, b) => {
+    const dayA =
+      (DAYS.indexOf(a.day) - mondayBasedToday + 7) % 7;
+    const dayB =
+      (DAYS.indexOf(b.day) - mondayBasedToday + 7) % 7;
+
+    // Prioritise the nearest upcoming day.
+    if (dayA !== dayB) {
+      return dayA - dayB;
+    }
+
+    // Prefer cancelled class slots.
+    if (a.source !== b.source) {
+      return a.source === "cancelled" ? -1 : 1;
+    }
+
+    // Prefer earlier slots.
+    return a.start.localeCompare(b.start);
+  });
+
+  for (const slot of orderedSlots) {
+    const { remaining } = getPackedSlot(slot);
+
+    if (remaining >= rem) {
+      return slot;
+    }
   }
+
+  return null;
+}
 
 
   
